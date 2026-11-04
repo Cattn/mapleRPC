@@ -6,8 +6,9 @@
 
 import { definePluginSettings, Settings } from "@api/Settings";
 import { Button } from "@components/Button";
+import { Paragraph } from "@components/Paragraph";
 import definePlugin, { OptionType } from "@utils/types";
-import { ApplicationAssetUtils, FluxDispatcher, Forms, React, TextInput, useEffect, useState } from "@webpack/common";
+import { ApplicationAssetUtils, FluxDispatcher, React, TextInput, useEffect, useState } from "@webpack/common";
 
 import { MAPLE_URL, parsePlayback, Playback, playbackExpiry, playbackTimestamps } from "./playback";
 import { MapleConnection, MapleRequestError, normalizeServerUrl, request } from "./transport";
@@ -169,8 +170,8 @@ function SessionSettings() {
     }
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <Forms.FormText>{message}</Forms.FormText>
-            <Forms.FormText>Save changes to the server URL before signing in. Passwords are used for this sign-in only; Maple's session cookie is reused on startup.</Forms.FormText>
+            <Paragraph>{message}</Paragraph>
+            <Paragraph>Save changes to the server URL before signing in. Passwords are used for this sign-in only; Maple's session cookie is reused on startup.</Paragraph>
             <TextInput placeholder="Maple username or email" value={username} onChange={setUsername} disabled={busy} />
             <TextInput type="password" placeholder="Maple password" value={password} onChange={setPassword} disabled={busy} />
             <div style={{ display: "flex", gap: 8 }}>
