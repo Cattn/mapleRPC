@@ -1,0 +1,144 @@
+const MAX_RESPONSE_LENGTH = 256 * 1024;
+const IDLE_POLL_MS = 10000;
+const COOKIE_NAMES = ["__Secure-maple.session_token", "maple.session_token"];
+
+export function normalizeServerUrl(value: string): string {
+    const match = /^https:\/\/([A-Za-z0-9.-]+(?::\d{1,5})?)(\/[^\s?#@]*)?$/i.exec(value.trim());
+    if (!match) throw new Error("Use an HTTPS Maple API URL without credentials, a query, or a fragment.");
+    return `https://${match[1].toLowerCase()}${match[2] ?? ""}`.replace(/\/+$/, "");
+}
+
+export function sessionCookieHeader(value: string): string | undefined {
+    const match = /^(?:((?:__Secure-)?[\w.-]*session_token)=)?([\w.~%+/=-]{16,4096})$/.exec(value.trim());
+    if (!match) return;
+    const [, name, token] = match;
+    return (name ? [name] : COOKIE_NAMES).map(cookie => `${cookie}=${token}`).join("; ");
+}
+
+class MapleRequestError extends Error {
+    constructor(readonly status: number) {
+        super(`Maple request failed (HTTP ${status}).`);
+    }
+}
+
+class AuthenticationError extends Error { }
+
+class IdlePollExpired extends Error { }
+
+interface Callbacks {
+    onUpdate(data: unknown): void;
+    onDisconnect(): void;
+    onStatus(status: string): void;
+    onRejected(): void;
+}
+
+function randomToken(): string {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+
+export class MapleConnection {
+    private stopped = false;
+
+    constructor(private serverUrl: string, private cookie: string, private callbacks: Callbacks, private retryMs = 5000) {
+        this.retryMs = Math.max(1000, Math.min(30000, retryMs || 5000));
+    }
+
+    start(): void {
+        void this.run();
+    }
+
+    stop(): void {
+        this.stopped = true;
+    }
+
+    private async request(url: string, method = "GET", body?: string): Promise<string> {
+        const headers: Record<string, string> = { Cookie: this.cookie, "Cache-Control": "no-store" };
+        if (body !== undefined) headers["Content-Type"] = "text/plain;charset=UTF-8";
+        const response = await phoenix.fetch(url, { method, headers, body });
+        const text = response.text();
+        if (text.length > MAX_RESPONSE_LENGTH) throw new Error("Maple response is too large.");
+        if (!response.ok) throw new MapleRequestError(response.status);
+        return text;
+    }
+
+    private async run(): Promise<void> {
+        let failures = 0;
+        let resumed = false;
+        while (!this.stopped) {
+            if (!resumed) this.callbacks.onStatus("Connecting to Maple…");
+            try {
+                await this.session(resumed, () => { failures = 0; });
+                resumed = false;
+            } catch (error) {
+                if (this.stopped) return;
+                if (error instanceof IdlePollExpired) {
+                    resumed = true;
+                    continue;
+                }
+                resumed = false;
+                this.callbacks.onDisconnect();
+                if (error instanceof AuthenticationError) {
+                    this.callbacks.onRejected();
+                    return;
+                }
+                this.callbacks.onStatus("Maple connection lost. Retrying…");
+            }
+            if (this.stopped) return;
+            await phoenix.sleep(Math.min(30000, this.retryMs * 2 ** Math.min(failures++, 5)));
+        }
+    }
+
+    private async session(resumed: boolean, onConnect: () => void): Promise<void> {
+        const base = `${this.serverUrl}/socket.io/?EIO=4&transport=polling`;
+        const opening = await this.request(`${base}&t=${randomToken()}`);
+        if (this.stopped) return;
+        if (!opening.startsWith("0")) throw new Error("Invalid Engine.IO handshake.");
+        const handshake = JSON.parse(opening.slice(1));
+        const { sid } = handshake ?? {};
+        if (typeof sid !== "string" || !/^[\w-]{1,256}$/.test(sid)) throw new Error("Invalid Engine.IO handshake.");
+        const pollUrl = () => `${base}&sid=${encodeURIComponent(sid)}&t=${randomToken()}`;
+        const send = async (packet: string) => {
+            if (await this.request(pollUrl(), "POST", packet) !== "ok") throw new Error("Invalid Engine.IO acknowledgement.");
+        };
+        await send("40");
+        let connected = false;
+        const connectDeadline = Date.now() + 15000;
+        while (!this.stopped) {
+            if (!connected && Date.now() > connectDeadline) throw new Error("Maple did not accept the connection.");
+            const startedAt = Date.now();
+            let body: string;
+            try {
+                body = await this.request(pollUrl());
+            } catch (error) {
+                if (connected && !(error instanceof MapleRequestError) && Date.now() - startedAt >= IDLE_POLL_MS) throw new IdlePollExpired();
+                throw error;
+            }
+            if (this.stopped) return;
+            for (const packet of body.split("\x1e")) {
+                if (this.stopped) return;
+                if (packet === "2") {
+                    await send("3");
+                } else if (packet === "1" || packet === "41") {
+                    throw new Error("Maple closed the connection.");
+                } else if (packet.startsWith("44")) {
+                    throw new AuthenticationError();
+                } else if (packet.startsWith("40")) {
+                    if (connected) throw new Error("Duplicate Socket.IO connection.");
+                    const namespace = JSON.parse(packet.slice(2));
+                    if (typeof namespace?.sid !== "string") throw new Error("Invalid Socket.IO connection.");
+                    connected = true;
+                    onConnect();
+                    if (!resumed) this.callbacks.onStatus("Connected. Waiting for Maple playback…");
+                } else if (packet.startsWith("42")) {
+                    const match = /^42(?:\d+)?(\[.*\])$/s.exec(packet);
+                    if (!connected || !match) throw new Error("Invalid Socket.IO event.");
+                    const event: unknown = JSON.parse(match[1]);
+                    if (!Array.isArray(event) || typeof event[0] !== "string") throw new Error("Invalid Socket.IO event.");
+                    if (event[0] === "rpcUpdate") this.callbacks.onUpdate(event[1]);
+                } else if (packet !== "6" && !packet.startsWith("4")) {
+                    throw new Error("Unsupported Engine.IO packet.");
+                }
+            }
+        }
+    }
+}
