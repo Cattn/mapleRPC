@@ -368,8 +368,12 @@ if (typeof phoenix.gateway?.onSend === "function") {
             : [];
         const activity = presenceActivity();
         payload.activities = activity ? [...activities, activity] : activities;
+        phoenix.log.info(activity
+            ? `Presence update sent with Maple: ${activity.details}${activity.assets ? "" : " (no artwork yet)"}`
+            : `Presence update sent without Maple: ${livePlayback() ? "activity turned off in settings" : "nothing playing"}`);
         return payload;
     });
+    phoenix.log.info("Watching outgoing presence updates.");
 } else {
     phoenix.log.warn("This client can't rewrite presence updates; only the now playing panel is available.");
 }
