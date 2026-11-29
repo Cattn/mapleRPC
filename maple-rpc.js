@@ -1,5 +1,5 @@
 // @description Shows your Maple playback in your Discord activity and a now playing panel
-// @version 2.1.0
+// @version 2.2.0
 // @author Cattn
 // @permissions discord http hooks
 "use strict";
@@ -240,6 +240,8 @@
   var artworkRetryMs = 5e3;
   var activitySource = "maple-rpc";
   var timestampSlackMs = 2e3;
+  var panelTitleLength = 30;
+  var panelSubtitleLength = 34;
   var running = true;
   var generation = 0;
   var timerRevision = 0;
@@ -302,7 +304,7 @@
     showPanel: {
       type: "switch",
       title: "Show now playing above your account",
-      description: "A panel with the song and its progress. Drawn on Windows desktop.",
+      description: "A panel with the song and its progress. Desktop only, on Sunbird releases newer than 0.4.1.",
       default: true,
       onChange: () => drawPanel()
     },
@@ -497,13 +499,22 @@
     syncQueued = true;
     void phoenix.sleep(500).then(syncActivity);
   }
+  function activitySetter() {
+    const discord = phoenix.discord;
+    return typeof discord.setActivity === "function" ? (activity) => discord.setActivity(activity) : void 0;
+  }
   async function syncActivity() {
     syncQueued = false;
     const activity = running ? presenceActivity() : void 0;
     if (activitySynced && !activityChanged(syncedActivity, activity)) return;
     try {
-      await phoenix.discord.command("set_activity", activity ? { source: activitySource, activity } : { source: activitySource });
-      await phoenix.discord.command("publish_presence", {});
+      const setActivity = activitySetter();
+      if (setActivity) {
+        await setActivity(activity ?? null);
+      } else {
+        await phoenix.discord.command("set_activity", activity ? { source: activitySource, activity } : { source: activitySource });
+        await phoenix.discord.command("publish_presence", {});
+      }
       syncedActivity = activity;
       activitySynced = true;
       syncFailures = 0;
@@ -555,16 +566,23 @@
     const secs = String(total % 60).padStart(2, "0");
     return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
   }
+  function truncate(text2, limit) {
+    const characters = Array.from(text2);
+    return characters.length <= limit ? text2 : `${characters.slice(0, limit - 3).join("").trimEnd()}...`;
+  }
   function panelFor(playback) {
-    const value = { title: playback.title, subtitle: playback.artist };
+    const value = {
+      title: truncate(playback.title, panelTitleLength),
+      subtitle: playback.artist === void 0 ? void 0 : truncate(playback.artist, panelSubtitleLength)
+    };
     const timestamps = playbackTimestamps(playback);
     if (timestamps?.end !== void 0 && timestamps.end > timestamps.start) {
       const length = timestamps.end - timestamps.start;
       const elapsed = Math.min(length, Math.max(0, Date.now() - timestamps.start));
       value.progress = { value: elapsed / length, start: formatTime(elapsed), end: formatTime(length) };
     }
-    if (phoenix.ui.openUrl) {
-      value.buttons = buttonsFor(playback).map((button) => ({
+    if (phoenix.ui.openUrl && playback.buttons.length > 0) {
+      value.buttons = playback.buttons.map((button) => ({
         label: button.label,
         onPress: () => {
           try {
@@ -623,7 +641,7 @@
     running = false;
     panel = void 0;
     disconnect();
-    if (activitySynced && syncedActivity && typeof phoenix.discord?.command === "function") {
+    if (activitySynced && syncedActivity && !activitySetter() && typeof phoenix.discord?.command === "function") {
       void phoenix.discord.command("set_activity", { source: activitySource }).then(() => phoenix.discord.command("publish_presence", {})).catch(() => void 0);
     }
   });
