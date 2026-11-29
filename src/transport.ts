@@ -32,6 +32,10 @@ interface Callbacks {
     onRejected(): void;
 }
 
+function describe(error: unknown): string {
+    return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}
+
 function randomToken(): string {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 }
@@ -81,6 +85,7 @@ export class MapleConnection {
                     this.callbacks.onRejected();
                     return;
                 }
+                phoenix.log.warn("Maple connection ended:", describe(error));
                 this.callbacks.onStatus("Maple connection lost. Retrying…");
             }
             if (this.stopped) return;
@@ -134,7 +139,13 @@ export class MapleConnection {
                     if (!connected || !match) throw new Error("Invalid Socket.IO event.");
                     const event: unknown = JSON.parse(match[1]);
                     if (!Array.isArray(event) || typeof event[0] !== "string") throw new Error("Invalid Socket.IO event.");
-                    if (event[0] === "rpcUpdate") this.callbacks.onUpdate(event[1]);
+                    if (event[0] === "rpcUpdate") {
+                        try {
+                            this.callbacks.onUpdate(event[1]);
+                        } catch (error) {
+                            phoenix.log.error("Handling Maple playback failed:", describe(error));
+                        }
+                    }
                 } else if (packet !== "6" && !packet.startsWith("4")) {
                     throw new Error("Unsupported Engine.IO packet.");
                 }

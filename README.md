@@ -14,7 +14,7 @@ Sunbird has no API for setting an activity directly, so MapleRPC rewrites the pr
 - **The activity changes only when Discord updates your presence.** Phoenix sends a presence update when your status changes (Online, Idle, Do Not Disturb), when it goes idle, and when its own activities change. A new song, a pause, or the end of playback reaches other people at the next of those updates, not immediately. To push the current song right away, switch your status and switch it back.
 - **An old song can stay visible.** If playback stops and Discord sends no presence update afterward, others keep seeing the last song until the next update.
 - **Desktop only.** Rewriting outgoing presence updates works on Desktop Phoenix. On Android and iOS, MapleRPC can't change your activity.
-- **The panel is drawn on Windows only.** Sunbird draws the user panel only on Desktop Phoenix for Windows. Elsewhere it does nothing.
+- **The panel is drawn on Windows only, and needs a newer Sunbird.** Sunbird draws the user panel only on Desktop Phoenix for Windows, and Sunbird 0.4.1 and earlier don't have it. Without it, MapleRPC still adds the activity and logs that the panel is unavailable.
 
 ## Installation
 
@@ -100,7 +100,7 @@ Pause, stop, and ended reports clear playback. Playback also expires at the repo
 - **"That doesn't look like a Maple session cookie":** paste only the cookie's value, or the full `name=value` pair, without quotes or other cookies.
 - **The connection keeps retrying:** check the API server URL and that the server is reachable.
 - **The default cover appears:** Discord couldn't resolve the cover yet. It is retried on the next playback update.
-- **The panel doesn't appear:** it is drawn only on Desktop Phoenix for Windows, and only while something is playing.
+- **The panel doesn't appear:** it needs a Sunbird release newer than 0.4.1, is drawn only on Desktop Phoenix for Windows, and only while something is playing.
 
 ## Development
 

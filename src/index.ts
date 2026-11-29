@@ -39,6 +39,7 @@ let defaultArtwork: string | undefined;
 let defaultArtworkPending = false;
 let panel: Phoenix.UserPanelHandle | undefined;
 let ticking = false;
+let panelMissingLogged = false;
 let status = "Disconnected.";
 
 const settings = phoenix.settings.define({
@@ -336,7 +337,12 @@ function drawPanel(): void {
     }
     const value = panelFor(playback);
     if (panel) panel.update(value);
-    else panel = phoenix.ui.addUserPanel(value);
+    else if (typeof phoenix.ui.addUserPanel === "function") panel = phoenix.ui.addUserPanel(value);
+    else {
+        if (!panelMissingLogged) phoenix.log.warn("This Sunbird version has no now playing panel; update Sunbird to show it.");
+        panelMissingLogged = true;
+        return;
+    }
     if (value.progress) void tickPanel();
 }
 
