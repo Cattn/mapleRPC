@@ -1,5 +1,5 @@
 // @description Shows your Maple playback in your Discord activity and a now playing panel
-// @version 2.0.1
+// @version 2.0.2
 // @author Cattn
 // @permissions discord http hooks
 "use strict";
@@ -557,8 +557,10 @@
       const activities = Array.isArray(payload.activities) ? payload.activities.filter((item) => !(item && typeof item === "object" && item.application_id === applicationId)) : [];
       const activity = presenceActivity();
       payload.activities = activity ? [...activities, activity] : activities;
+      phoenix.log.info(activity ? `Presence update sent with Maple: ${activity.details}${activity.assets ? "" : " (no artwork yet)"}` : `Presence update sent without Maple: ${livePlayback() ? "activity turned off in settings" : "nothing playing"}`);
       return payload;
     });
+    phoenix.log.info("Watching outgoing presence updates.");
   } else {
     phoenix.log.warn("This client can't rewrite presence updates; only the now playing panel is available.");
   }
