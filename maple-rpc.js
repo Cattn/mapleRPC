@@ -1,5 +1,5 @@
 // @description Shows your Maple playback in your Discord activity and a now playing panel
-// @version 2.0.2
+// @version 2.1.0
 // @author Cattn
 // @permissions discord http hooks
 "use strict";
@@ -238,6 +238,8 @@
   // src/index.ts
   var applicationId = "1360456499263963156";
   var artworkRetryMs = 5e3;
+  var activitySource = "maple-rpc";
+  var timestampSlackMs = 2e3;
   var running = true;
   var generation = 0;
   var timerRevision = 0;
@@ -251,6 +253,11 @@
   var panel;
   var ticking = false;
   var panelMissingLogged = false;
+  var syncedActivity;
+  var activitySynced = false;
+  var syncQueued = false;
+  var syncFailures = 0;
+  var activityFieldsLogged = false;
   var status = "Disconnected.";
   var settings = phoenix.settings.define({
     sessionCookie: {
@@ -288,8 +295,9 @@
     showPresence: {
       type: "switch",
       title: "Show Maple in your Discord activity",
-      description: "Desktop only. Added to the presence updates Discord sends, so it appears or changes the next time Discord updates your status.",
-      default: true
+      description: "Desktop only.",
+      default: true,
+      onChange: () => queueActivitySync()
     },
     showPanel: {
       type: "switch",
@@ -315,13 +323,15 @@
       type: "switch",
       title: "Show timestamps",
       description: "When Maple supplies a playback position.",
-      default: true
+      default: true,
+      onChange: () => queueActivitySync()
     },
     enableButtons: {
       type: "switch",
       title: "Show buttons",
       description: "Listen on Maple, and one valid additional link.",
-      default: true
+      default: true,
+      onChange: () => queueActivitySync()
     }
   });
   function setStatus(value, toast = false) {
@@ -343,6 +353,7 @@
     currentPlayback = null;
     currentExpiry = 0;
     drawPanel();
+    queueActivitySync();
   }
   function disconnect() {
     ++generation;
@@ -416,6 +427,7 @@
     });
     trackArtwork(playback);
     drawPanel();
+    queueActivitySync();
   }
   async function externalAsset(url) {
     try {
@@ -458,14 +470,57 @@
     target.pending = true;
     const asset = await externalAsset(target.url);
     target.pending = false;
-    if (asset) target.assetId = asset;
-    else target.failedAt = Date.now();
+    if (asset) {
+      target.assetId = asset;
+      queueActivitySync();
+    } else target.failedAt = Date.now();
   }
   async function resolveDefaultArtwork() {
     if (defaultArtwork || defaultArtworkPending) return;
     defaultArtworkPending = true;
     defaultArtwork = await applicationAsset("maple");
     defaultArtworkPending = false;
+    if (defaultArtwork) queueActivitySync();
+  }
+  function activityChanged(previous, next) {
+    if (!previous || !next) return previous !== next;
+    const { timestamps: before, ...restBefore } = previous;
+    const { timestamps: later, ...restAfter } = next;
+    if (JSON.stringify(restBefore) !== JSON.stringify(restAfter)) return true;
+    if (!before || !later) return before !== later;
+    if (Math.abs(before.start - later.start) > timestampSlackMs) return true;
+    if (before.end === void 0 || later.end === void 0) return before.end !== later.end;
+    return Math.abs(before.end - later.end) > timestampSlackMs;
+  }
+  function queueActivitySync() {
+    if (syncQueued || syncFailures >= 3 || typeof phoenix.discord?.command !== "function") return;
+    syncQueued = true;
+    void phoenix.sleep(500).then(syncActivity);
+  }
+  async function syncActivity() {
+    syncQueued = false;
+    const activity = running ? presenceActivity() : void 0;
+    if (activitySynced && !activityChanged(syncedActivity, activity)) return;
+    try {
+      await phoenix.discord.command("set_activity", activity ? { source: activitySource, activity } : { source: activitySource });
+      await phoenix.discord.command("publish_presence", {});
+      syncedActivity = activity;
+      activitySynced = true;
+      syncFailures = 0;
+      if (activity && !activityFieldsLogged) {
+        activityFieldsLogged = true;
+        const local = await phoenix.discord.command("get_local_presence", {});
+        const kept = local?.activities?.find((item) => item.application_id === applicationId);
+        phoenix.log.info(kept ? `Discord kept these activity fields: ${Object.keys(kept).sort().join(", ")}` : "Discord's local presence doesn't list the Maple activity.");
+      }
+    } catch (error) {
+      activitySynced = false;
+      syncFailures++;
+      phoenix.log.warn(
+        `Setting the Discord activity failed${syncFailures >= 3 ? "; falling back to presence updates Discord sends" : ""}:`,
+        error instanceof Error ? error.message : String(error)
+      );
+    }
   }
   function buttonsFor(playback) {
     return [{ label: "Listen on Maple", url: MAPLE_URL }, ...playback.buttons];
@@ -568,6 +623,9 @@
     running = false;
     panel = void 0;
     disconnect();
+    if (activitySynced && syncedActivity && typeof phoenix.discord?.command === "function") {
+      void phoenix.discord.command("set_activity", { source: activitySource }).then(() => phoenix.discord.command("publish_presence", {})).catch(() => void 0);
+    }
   });
   connect();
 })();
