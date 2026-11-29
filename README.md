@@ -4,16 +4,19 @@ MapleRPC shows what you are listening to in [Maple](https://play.maple.music/) o
 
 It does two things:
 
-- **Discord activity:** adds a Maple listening activity, with the song title, artist, album artwork, timestamps, and a **Listen on Maple** button, to the presence updates Discord sends.
+- **Discord activity:** sets a Maple listening activity with the song title, artist, album artwork, timestamps, and a **Listen on Maple** button.
 - **Now playing panel:** shows the song, artist, and a live progress bar above your account row at the bottom of the channel list, with a button that opens Maple.
 
 ## Limitations
 
-Sunbird has no API for setting an activity directly, so MapleRPC rewrites the presence updates Phoenix sends on its own. That has consequences:
+Sunbird has no documented API for setting an activity, so MapleRPC uses two Desktop Phoenix mechanisms:
 
-- **The activity changes only when Discord updates your presence.** Phoenix sends a presence update when your status changes (Online, Idle, Do Not Disturb), when it goes idle, and when its own activities change. A new song, a pause, or the end of playback reaches other people at the next of those updates, not immediately. To push the current song right away, switch your status and switch it back.
-- **An old song can stay visible.** If playback stops and Discord sends no presence update afterward, others keep seeing the last song until the next update.
-- **Desktop only.** Rewriting outgoing presence updates works on Desktop Phoenix. On Android and iOS, MapleRPC can't change your activity.
+- **Discord's own activity commands.** MapleRPC sets the activity through Discord's internal `set_activity` and `publish_presence` commands whenever something you would see changes: a new song, a pause or resume, a seek, new artwork, or a setting. Discord counts the elapsed time itself from the timestamps, so progress alone doesn't send updates.
+- **Presence update rewriting.** MapleRPC also adds the activity to every presence update Phoenix sends. If the commands stop working in a future Discord build, the activity then changes only when Discord updates your presence, such as when you switch your status.
+
+Both are undocumented and could change with any Discord update. Other limits:
+
+- **Desktop only.** On Android and iOS, MapleRPC can't change your activity.
 - **The panel is drawn on Windows only, and needs a newer Sunbird.** Sunbird draws the user panel only on Desktop Phoenix for Windows, and Sunbird 0.4.1 and earlier don't have it. Without it, MapleRPC still adds the activity and logs that the panel is unavailable.
 
 ## Installation
@@ -37,9 +40,9 @@ pnpm build
 
 This writes `dist/maple-rpc.js`, which you install from a file in **Settings → Sunbird**. Either way, Sunbird asks to grant its permissions:
 
-- `discord`: resolves album artwork and Maple's default cover through Discord's asset API.
+- `discord`: sets the activity through Discord's activity commands, and resolves album artwork and Maple's default cover through Discord's asset API.
 - `http`: connects to the Maple API and opens Maple from the panel.
-- `hooks`: rewrites outgoing presence updates to add the Maple activity.
+- `hooks`: adds the Maple activity to outgoing presence updates, the fallback described above.
 
 Then connect your Maple account:
 
@@ -95,7 +98,7 @@ Pause, stop, and ended reports clear playback. Playback also expires at the repo
 
 ## Troubleshooting
 
-- **Nothing appears for other people:** check the status with **Show connection status**, make sure Maple's Discord integration is on, then switch your Discord status and back to send a presence update. Also check Discord's activity privacy settings.
+- **Nothing appears for other people:** check the status with **Show connection status**, make sure Maple's Discord integration is on, and check the console for "Setting the Discord activity failed". If that appears, switch your Discord status and back to send a presence update. Also check Discord's activity privacy settings.
 - **"Maple rejected the session cookie":** the session expired or was signed out. Copy a fresh `__Secure-maple.session_token` value.
 - **"That doesn't look like a Maple session cookie":** paste only the cookie's value, or the full `name=value` pair, without quotes or other cookies.
 - **The connection keeps retrying:** check the API server URL and that the server is reachable.
@@ -104,11 +107,11 @@ Pause, stop, and ended reports clear playback. Playback also expires at the repo
 
 ## Development
 
-The sources live in `src/`. `transport.ts` implements the Engine.IO v4 polling and Socket.IO events Maple uses, through `phoenix.fetch`. `playback.ts` parses playback reports and calculates timestamps and expiry. `index.ts` handles settings, connection state, artwork, the presence rewrite, and the panel. `manifest.ts` holds the plugin's description, version, author, and permissions, which `build.ts` writes as the `// @` header lines of the bundle.
+The sources live in `src/`. `transport.ts` implements the Engine.IO v4 polling and Socket.IO events Maple uses, through `phoenix.fetch`. `playback.ts` parses playback reports and calculates timestamps and expiry. `index.ts` handles settings, connection state, artwork, the activity commands, the presence rewrite, and the panel. `manifest.ts` holds the plugin's description, version, author, and permissions, which `build.ts` writes as the `// @` header lines of the bundle.
 
 Plugins run in QuickJS, not a browser, so the code avoids `setTimeout`, `URL`, `AbortController`, and other web globals.
 
 - `pnpm build` bundles `dist/maple-rpc.js` with esbuild. To publish a build, commit it as `maple-rpc.js` on the `sunbird-build` branch.
 - `pnpm typecheck` downloads Sunbird's [`phoenix.d.ts`](https://github.com/sunbird-tools/sunbird/blob/main/crates/runtime/phoenix.d.ts) into `types/` and type-checks the plugin.
 
-For a manual check, play a track and confirm the panel shows its progress. Then switch your Discord status and confirm the activity shows the song and its cover. Change tracks, pause, and disconnect, switching status after each, and confirm the activity follows.
+For a manual check, play a track and confirm the panel shows its progress. Confirm the activity shows the song and its cover without changing your status. Change tracks, pause, and disconnect, and confirm the activity follows within a second or two.
