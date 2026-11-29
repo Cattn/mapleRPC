@@ -1,5 +1,5 @@
 // @description Shows your Maple playback in your Discord activity and a now playing panel
-// @version 2.2.0
+// @version 2.2.1
 // @author Cattn
 // @permissions discord http hooks
 "use strict";
@@ -627,6 +627,7 @@
   }
   if (typeof phoenix.gateway?.onSend === "function") {
     phoenix.gateway.onSend(3, (payload) => {
+      if (syncFailures < 3 && typeof phoenix.discord?.command === "function") return;
       const activities = Array.isArray(payload.activities) ? payload.activities.filter((item) => !(item && typeof item === "object" && item.application_id === applicationId)) : [];
       const activity = presenceActivity();
       payload.activities = activity ? [...activities, activity] : activities;
