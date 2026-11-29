@@ -441,6 +441,7 @@ async function tickPanel(): Promise<void> {
 
 if (typeof phoenix.gateway?.onSend === "function") {
     phoenix.gateway.onSend(3, payload => {
+        if (syncFailures < 3 && typeof phoenix.discord?.command === "function") return;
         const activities = Array.isArray(payload.activities)
             ? payload.activities.filter(item => !(item && typeof item === "object" && (item as { application_id?: unknown; }).application_id === applicationId))
             : [];

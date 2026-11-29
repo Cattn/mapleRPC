@@ -12,7 +12,7 @@ It does two things:
 Sunbird has no documented API for setting an activity, so MapleRPC uses two Desktop Phoenix mechanisms:
 
 - **Discord's own activity commands.** MapleRPC sets the activity through Sunbird's `phoenix.discord.setActivity` where Sunbird has it, and otherwise through Discord's internal `set_activity` and `publish_presence` commands, whenever something you would see changes: a new song, a pause or resume, a seek, new artwork, or a setting. Discord counts the elapsed time itself from the timestamps, so progress alone doesn't send updates.
-- **Presence update rewriting.** MapleRPC also adds the activity to every presence update Phoenix sends. If the commands stop working in a future Discord build, the activity then changes only when Discord updates your presence, such as when you switch your status.
+- **Presence update rewriting.** Only if the commands fail three times in a row, MapleRPC instead adds the activity to the presence updates Phoenix sends. The activity then changes only when Discord updates your presence, such as when you switch your status, and with several accounts signed in it can appear on all of them.
 
 Both are undocumented and could change with any Discord update. Other limits:
 
