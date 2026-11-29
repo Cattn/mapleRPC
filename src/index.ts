@@ -5,6 +5,8 @@ const applicationId = "1360456499263963156";
 const artworkRetryMs = 5000;
 const activitySource = "maple-rpc";
 const timestampSlackMs = 2000;
+const panelTitleLength = 30;
+const panelSubtitleLength = 34;
 
 interface Activity {
     application_id: string;
@@ -92,7 +94,7 @@ const settings = phoenix.settings.define({
     showPanel: {
         type: "switch",
         title: "Show now playing above your account",
-        description: "A panel with the song and its progress. Drawn on Windows desktop.",
+        description: "A panel with the song and its progress. Desktop only, on Sunbird releases newer than 0.4.1.",
         default: true,
         onChange: () => drawPanel()
     },
@@ -306,13 +308,23 @@ function queueActivitySync(): void {
     void phoenix.sleep(500).then(syncActivity);
 }
 
+function activitySetter(): ((activity: Activity | null) => Promise<void>) | undefined {
+    const discord = phoenix.discord as Phoenix.Discord & { setActivity?(activity: Activity | null): Promise<void>; };
+    return typeof discord.setActivity === "function" ? activity => discord.setActivity!(activity) : undefined;
+}
+
 async function syncActivity(): Promise<void> {
     syncQueued = false;
     const activity = running ? presenceActivity() : undefined;
     if (activitySynced && !activityChanged(syncedActivity, activity)) return;
     try {
-        await phoenix.discord.command("set_activity", activity ? { source: activitySource, activity } : { source: activitySource });
-        await phoenix.discord.command("publish_presence", {});
+        const setActivity = activitySetter();
+        if (setActivity) {
+            await setActivity(activity ?? null);
+        } else {
+            await phoenix.discord.command("set_activity", activity ? { source: activitySource, activity } : { source: activitySource });
+            await phoenix.discord.command("publish_presence", {});
+        }
         syncedActivity = activity;
         activitySynced = true;
         syncFailures = 0;
@@ -368,16 +380,24 @@ function formatTime(ms: number): string {
     return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
 }
 
+function truncate(text: string, limit: number): string {
+    const characters = Array.from(text);
+    return characters.length <= limit ? text : `${characters.slice(0, limit - 3).join("").trimEnd()}...`;
+}
+
 function panelFor(playback: Playback): Phoenix.UserPanel {
-    const value: Phoenix.UserPanel = { title: playback.title, subtitle: playback.artist };
+    const value: Phoenix.UserPanel = {
+        title: truncate(playback.title, panelTitleLength),
+        subtitle: playback.artist === undefined ? undefined : truncate(playback.artist, panelSubtitleLength)
+    };
     const timestamps = playbackTimestamps(playback);
     if (timestamps?.end !== undefined && timestamps.end > timestamps.start) {
         const length = timestamps.end - timestamps.start;
         const elapsed = Math.min(length, Math.max(0, Date.now() - timestamps.start));
         value.progress = { value: elapsed / length, start: formatTime(elapsed), end: formatTime(length) };
     }
-    if (phoenix.ui.openUrl) {
-        value.buttons = buttonsFor(playback).map(button => ({
+    if (phoenix.ui.openUrl && playback.buttons.length > 0) {
+        value.buttons = playback.buttons.map(button => ({
             label: button.label,
             onPress: () => {
                 try { phoenix.ui.openUrl?.(button.url); } catch { phoenix.ui.toast("Unable to open that link."); }
@@ -440,7 +460,7 @@ phoenix.onUnload(() => {
     running = false;
     panel = undefined;
     disconnect();
-    if (activitySynced && syncedActivity && typeof phoenix.discord?.command === "function") {
+    if (activitySynced && syncedActivity && !activitySetter() &&typeof phoenix.discord?.command === "function") {
         void phoenix.discord.command("set_activity", { source: activitySource })
             .then(() => phoenix.discord.command("publish_presence", {}))
             .catch(() => undefined);

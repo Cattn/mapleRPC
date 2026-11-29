@@ -5,19 +5,19 @@ MapleRPC shows what you are listening to in [Maple](https://play.maple.music/) o
 It does two things:
 
 - **Discord activity:** sets a Maple listening activity with the song title, artist, album artwork, timestamps, and a **Listen on Maple** button.
-- **Now playing panel:** shows the song, artist, and a live progress bar above your account row at the bottom of the channel list, with a button that opens Maple.
+- **Now playing panel:** shows the song, artist, and a live progress bar above your account row at the bottom of the channel list. Long titles and artists are shortened with "...".
 
 ## Limitations
 
 Sunbird has no documented API for setting an activity, so MapleRPC uses two Desktop Phoenix mechanisms:
 
-- **Discord's own activity commands.** MapleRPC sets the activity through Discord's internal `set_activity` and `publish_presence` commands whenever something you would see changes: a new song, a pause or resume, a seek, new artwork, or a setting. Discord counts the elapsed time itself from the timestamps, so progress alone doesn't send updates.
+- **Discord's own activity commands.** MapleRPC sets the activity through Sunbird's `phoenix.discord.setActivity` where Sunbird has it, and otherwise through Discord's internal `set_activity` and `publish_presence` commands, whenever something you would see changes: a new song, a pause or resume, a seek, new artwork, or a setting. Discord counts the elapsed time itself from the timestamps, so progress alone doesn't send updates.
 - **Presence update rewriting.** MapleRPC also adds the activity to every presence update Phoenix sends. If the commands stop working in a future Discord build, the activity then changes only when Discord updates your presence, such as when you switch your status.
 
 Both are undocumented and could change with any Discord update. Other limits:
 
 - **Desktop only.** On Android and iOS, MapleRPC can't change your activity.
-- **The panel is drawn on Windows only, and needs a newer Sunbird.** Sunbird draws the user panel only on Desktop Phoenix for Windows, and Sunbird 0.4.1 and earlier don't have it. Without it, MapleRPC still adds the activity and logs that the panel is unavailable.
+- **The panel needs a newer Sunbird.** Sunbird 0.4.1 and earlier don't have the user panel. Without it, MapleRPC still adds the activity and logs that the panel is unavailable.
 
 ## Installation
 
@@ -41,7 +41,7 @@ pnpm build
 This writes `dist/maple-rpc.js`, which you install from a file in **Settings → Sunbird**. Either way, Sunbird asks to grant its permissions:
 
 - `discord`: sets the activity through Discord's activity commands, and resolves album artwork and Maple's default cover through Discord's asset API.
-- `http`: connects to the Maple API and opens Maple from the panel.
+- `http`: connects to the Maple API and opens links from the panel.
 - `hooks`: adds the Maple activity to outgoing presence updates, the fallback described above.
 
 Then connect your Maple account:
@@ -103,7 +103,7 @@ Pause, stop, and ended reports clear playback. Playback also expires at the repo
 - **"That doesn't look like a Maple session cookie":** paste only the cookie's value, or the full `name=value` pair, without quotes or other cookies.
 - **The connection keeps retrying:** check the API server URL and that the server is reachable.
 - **The default cover appears:** Discord couldn't resolve the cover yet. It is retried on the next playback update.
-- **The panel doesn't appear:** it needs a Sunbird release newer than 0.4.1, is drawn only on Desktop Phoenix for Windows, and only while something is playing.
+- **The panel doesn't appear:** it needs a Sunbird release newer than 0.4.1 on Desktop Phoenix, and only shows while something is playing.
 
 ## Development
 
