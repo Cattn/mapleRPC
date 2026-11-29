@@ -23,7 +23,7 @@ You need a Discord client with Sunbird installed (see [sunbird.tools](https://su
 In Discord, open **Settings → Sunbird**, install a plugin from a link, and enter:
 
 ```text
-https://raw.githubusercontent.com/Cattn/mapleRPC/sunbird-build/maple-rpc.js
+https://raw.githubusercontent.com/Cattn/mapleRPC/refs/heads/sunbird-build/maple-rpc.js
 ```
 
 The `sunbird-build` branch holds the built plugin. To build it yourself instead, you need Node.js 23.6 or later and pnpm:
