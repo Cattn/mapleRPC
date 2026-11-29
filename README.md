@@ -18,9 +18,15 @@ Sunbird has no API for setting an activity directly, so MapleRPC rewrites the pr
 
 ## Installation
 
-You need a Discord client with Sunbird installed (see [sunbird.tools](https://sunbird.tools/)), Node.js 23.6 or later, and pnpm.
+You need a Discord client with Sunbird installed (see [sunbird.tools](https://sunbird.tools/)).
 
-Build the plugin:
+In Discord, open **Settings → Sunbird**, install a plugin from a link, and enter:
+
+```text
+https://raw.githubusercontent.com/Cattn/mapleRPC/sunbird-build/maple-rpc.js
+```
+
+The `sunbird-build` branch holds the built plugin. To build it yourself instead, you need Node.js 23.6 or later and pnpm:
 
 ```sh
 git clone -b sunbird https://github.com/Cattn/mapleRPC.git
@@ -29,7 +35,7 @@ pnpm install
 pnpm build
 ```
 
-This writes `dist/maple-rpc.js`. In Discord, open **Settings → Sunbird**, install a plugin from a file, and choose `dist/maple-rpc.js`. Sunbird asks to grant its permissions:
+This writes `dist/maple-rpc.js`, which you install from a file in **Settings → Sunbird**. Either way, Sunbird asks to grant its permissions:
 
 - `discord`: resolves album artwork and Maple's default cover through Discord's asset API.
 - `http`: connects to the Maple API and opens Maple from the panel.
@@ -47,12 +53,14 @@ You can paste just the value or the whole `name=value` pair. Choose **Show conne
 
 ## Updating
 
+Sunbird's own updates cover only its catalog plugins, so install MapleRPC from the same link again to update it. If you built it yourself, pull and build again, then install `dist/maple-rpc.js` again:
+
 ```sh
 git pull
 pnpm build
 ```
 
-Install `dist/maple-rpc.js` again from Sunbird settings. If an update needs more permissions than your installed copy, Sunbird asks you to remove the plugin and install it again.
+If an update needs more permissions than your installed copy, Sunbird asks you to remove the plugin and install it again.
 
 ## Settings
 
@@ -100,7 +108,7 @@ The sources live in `src/`. `transport.ts` implements the Engine.IO v4 polling a
 
 Plugins run in QuickJS, not a browser, so the code avoids `setTimeout`, `URL`, `AbortController`, and other web globals.
 
-- `pnpm build` bundles `dist/maple-rpc.js` with esbuild.
+- `pnpm build` bundles `dist/maple-rpc.js` with esbuild. To publish a build, commit it as `maple-rpc.js` on the `sunbird-build` branch.
 - `pnpm typecheck` downloads Sunbird's [`phoenix.d.ts`](https://github.com/sunbird-tools/sunbird/blob/main/crates/runtime/phoenix.d.ts) into `types/` and type-checks the plugin.
 
 For a manual check, play a track and confirm the panel shows its progress. Then switch your Discord status and confirm the activity shows the song and its cover. Change tracks, pause, and disconnect, switching status after each, and confirm the activity follows.
