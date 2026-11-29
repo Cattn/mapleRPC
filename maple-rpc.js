@@ -1,5 +1,5 @@
 // @description Shows your Maple playback in your Discord activity and a now playing panel
-// @version 2.0.0
+// @version 2.0.1
 // @author Cattn
 // @permissions discord http hooks
 "use strict";
@@ -111,6 +111,9 @@
   };
   var IdlePollExpired = class extends Error {
   };
+  function describe(error) {
+    return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  }
   function randomToken() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   }
@@ -164,6 +167,7 @@
             this.callbacks.onRejected();
             return;
           }
+          phoenix.log.warn("Maple connection ended:", describe(error));
           this.callbacks.onStatus("Maple connection lost. Retrying\u2026");
         }
         if (this.stopped) return;
@@ -216,7 +220,13 @@
             if (!connected || !match) throw new Error("Invalid Socket.IO event.");
             const event = JSON.parse(match[1]);
             if (!Array.isArray(event) || typeof event[0] !== "string") throw new Error("Invalid Socket.IO event.");
-            if (event[0] === "rpcUpdate") this.callbacks.onUpdate(event[1]);
+            if (event[0] === "rpcUpdate") {
+              try {
+                this.callbacks.onUpdate(event[1]);
+              } catch (error) {
+                phoenix.log.error("Handling Maple playback failed:", describe(error));
+              }
+            }
           } else if (packet !== "6" && !packet.startsWith("4")) {
             throw new Error("Unsupported Engine.IO packet.");
           }
@@ -240,6 +250,7 @@
   var defaultArtworkPending = false;
   var panel;
   var ticking = false;
+  var panelMissingLogged = false;
   var status = "Disconnected.";
   var settings = phoenix.settings.define({
     sessionCookie: {
@@ -519,7 +530,12 @@
     }
     const value = panelFor(playback);
     if (panel) panel.update(value);
-    else panel = phoenix.ui.addUserPanel(value);
+    else if (typeof phoenix.ui.addUserPanel === "function") panel = phoenix.ui.addUserPanel(value);
+    else {
+      if (!panelMissingLogged) phoenix.log.warn("This Sunbird version has no now playing panel; update Sunbird to show it.");
+      panelMissingLogged = true;
+      return;
+    }
     if (value.progress) void tickPanel();
   }
   async function tickPanel() {
