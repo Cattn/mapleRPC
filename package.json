@@ -1,0 +1,15 @@
+{
+    "name": "maple-rpc",
+    "version": "2.2.2",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "build": "node build.ts",
+        "types": "node fetch-types.ts",
+        "typecheck": "node fetch-types.ts && tsc -p tsconfig.json"
+    },
+    "devDependencies": {
+        "esbuild": "^0.28.2",
+        "typescript": "^7.0.2"
+    }
+}
