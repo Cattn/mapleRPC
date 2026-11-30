@@ -457,6 +457,26 @@ if (typeof phoenix.gateway?.onSend === "function") {
     phoenix.log.warn("This client can't rewrite presence updates; only the now playing panel is available.");
 }
 
+async function watchAccount(): Promise<void> {
+    let accountId: string | undefined;
+    while (running) {
+        await phoenix.sleep(5000);
+        if (!running || !syncedActivity || typeof phoenix.discord?.me !== "function") continue;
+        try {
+            const id = (await phoenix.discord.me())?.id;
+            if (id && accountId && id !== accountId) {
+                activitySynced = false;
+                queueActivitySync();
+            }
+            if (id) accountId = id;
+        } catch {
+            continue;
+        }
+    }
+}
+
+void watchAccount();
+
 phoenix.onUnload(() => {
     running = false;
     panel = undefined;
