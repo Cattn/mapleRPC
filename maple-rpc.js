@@ -1,5 +1,5 @@
 // @description Shows your Maple playback in your Discord activity and a now playing panel
-// @version 2.2.1
+// @version 2.2.2
 // @author Cattn
 // @permissions discord http hooks
 "use strict";
@@ -638,6 +638,24 @@
   } else {
     phoenix.log.warn("This client can't rewrite presence updates; only the now playing panel is available.");
   }
+  async function watchAccount() {
+    let accountId;
+    while (running) {
+      await phoenix.sleep(5e3);
+      if (!running || !syncedActivity || typeof phoenix.discord?.me !== "function") continue;
+      try {
+        const id = (await phoenix.discord.me())?.id;
+        if (id && accountId && id !== accountId) {
+          activitySynced = false;
+          queueActivitySync();
+        }
+        if (id) accountId = id;
+      } catch {
+        continue;
+      }
+    }
+  }
+  void watchAccount();
   phoenix.onUnload(() => {
     running = false;
     panel = void 0;
