@@ -1,10 +1,13 @@
+import { accessToken, isLinked, linkAccount, unlinkAccount } from "./link";
+import { LinkCode } from "./oauth";
 import { MAPLE_URL, parsePlayback, Playback, playbackExpiry, playbackTimestamps } from "./playback";
-import { MapleConnection, normalizeServerUrl, sessionCookieHeader } from "./transport";
+import { DiscordProfile, ProfileActivity } from "./profile";
+import { MapleConnection, normalizeServerUrl } from "./transport";
 
 const applicationId = "1360456499263963156";
 const artworkRetryMs = 5000;
-const activitySource = "maple-rpc";
-const timestampSlackMs = 2000;
+const notSignedIn = "Sign in so your song shows right away. Discord's page also mentions your friends list, which MapleRPC never uses.";
+const notLinked = "Link your account to show what you're listening to.";
 const panelTitleLength = 30;
 const panelSubtitleLength = 34;
 
@@ -43,94 +46,143 @@ let defaultArtwork: string | undefined;
 let defaultArtworkPending = false;
 let panel: Phoenix.UserPanelHandle | undefined;
 let ticking = false;
-let panelMissingLogged = false;
-let syncedActivity: Activity | undefined;
-let activitySynced = false;
-let syncQueued = false;
-let syncFailures = 0;
-let activityFieldsLogged = false;
+let linkCode: LinkCode | undefined;
+let discordCode: LinkCode | undefined;
+let discordProblem: string | undefined;
+let dismissNotice: (() => void) | undefined;
+let linked = false;
 let status = "Disconnected.";
+let settingsQueued = false;
+let signInAttempt = 0;
 
-const settings = phoenix.settings.define({
-    sessionCookie: {
-        type: "secret",
-        title: "Maple session cookie",
-        description: "The value of the __Secure-maple.session_token cookie for your Maple API server, copied from your browser while signed in to Maple.",
-        default: "",
-        onChange: () => connect(true)
-    },
-    serverUrl: {
-        type: "text",
-        title: "Maple API server URL",
-        description: "HTTPS only, without credentials, a query, or a fragment.",
-        default: "https://api.maple.music",
-        onChange: () => connect(true)
-    },
-    reconnect: {
-        type: "button",
-        title: "Reconnect",
-        onPress: () => connect(true)
-    },
-    disconnect: {
-        type: "button",
-        title: "Disconnect",
-        onPress: () => {
-            disconnect();
-            phoenix.ui.toast(status);
-        }
-    },
-    showStatus: {
-        type: "button",
-        title: "Show connection status",
-        onPress: () => phoenix.ui.toast(status)
-    },
-    showPresence: {
-        type: "switch",
-        title: "Show Maple in your Discord activity",
-        description: "Desktop only.",
-        default: true,
-        onChange: () => queueActivitySync()
-    },
-    showPanel: {
-        type: "switch",
-        title: "Show now playing above your account",
-        description: "A panel with the song and its progress. Desktop only, on Sunbird releases newer than 0.4.1.",
-        default: true,
-        onChange: () => drawPanel()
-    },
-    retryDelay: {
-        type: "number",
-        title: "Initial connection retry delay (seconds)",
-        description: "Failed connections retry with increasing delays, up to 30 seconds.",
-        default: 5
-    },
-    staleTimeout: {
-        type: "number",
-        title: "Clear playback after this many minutes without an update",
-        description: "Between 1 and 30 minutes.",
-        default: 10,
-        onChange: () => refresh()
-    },
-    enableTimestamps: {
-        type: "switch",
-        title: "Show timestamps",
-        description: "When Maple supplies a playback position.",
-        default: true,
-        onChange: () => queueActivitySync()
-    },
-    enableButtons: {
-        type: "switch",
-        title: "Show buttons",
-        description: "Listen on Maple, and one valid additional link.",
-        default: true,
-        onChange: () => queueActivitySync()
+interface ButtonRow {
+    type: "button";
+    title: string;
+    description: string;
+    onPress(): void;
+}
+
+function row(heading: string, body: string, button: string, onPress: () => void): ButtonRow {
+    return { type: "button", title: button, description: `${heading}\n${body}`, onPress };
+}
+
+function accountRows(): { account: ButtonRow; } {
+    if (linkCode) {
+        const code = linkCode;
+        const rows = {
+            account: row("Maple account", `Choose Allow if Maple shows the code ${code.code}.`, "Open Maple", () => openLink("Maple", code)),
+            connection: row("Linking", "Waiting for you to choose Allow.", "Cancel", () => {
+                disconnect();
+                setStatus(notLinked);
+            })
+        };
+        return rows;
+    }
+    if (!linked) return { account: row("Maple account", status, "Link", () => void link()) };
+    const rows = {
+        account: row("Maple account", "Linked. MapleRPC can only see what you're listening to.", "Unlink", () => void unlink()),
+        connection: row("Connection", status, "Reconnect", () => connect()),
+        discord: discordRow()
+    };
+    return rows;
+}
+
+function discordRow(): ButtonRow {
+    if (discordCode) {
+        const code = discordCode;
+        return row("Discord profile", `Choose Authorize if Discord shows the code ${code.code}.`, "Open Discord", () => openLink("Discord", code));
+    }
+    if (!profile.signedIn) return row("Discord profile", discordProblem ?? notSignedIn, "Sign in", () => void signIn());
+    const account = profile.name ? `Signed in as @${profile.name}.` : "Signed in.";
+    return row("Discord profile", profile.problem ? `${account} ${profile.problem}` : account, "Sign out", () => void signOut());
+}
+
+const profile = new DiscordProfile(applicationId, {
+    onChange: () => queueSettings(),
+    onSignedOut() {
+        discordProblem = "Discord signed MapleRPC out. Sign in again.";
+        queueSettings();
+        showNotice("MapleRPC was signed out of Discord", "Sign in again to keep your song on your profile.", () => void signIn());
     }
 });
+
+function defineSettings() {
+    return phoenix.settings.define({
+        ...accountRows(),
+        showPresence: {
+            type: "switch",
+            title: "Show on your profile",
+            description: "Others see what you're listening to.",
+            default: true,
+            onChange: () => syncProfile()
+        },
+        enableTimestamps: {
+            type: "switch",
+            title: "Show song progress on your profile",
+            default: true,
+            onChange: () => syncProfile()
+        },
+        enableButtons: {
+            type: "switch",
+            title: "Show a Listen on Maple button on your profile",
+            default: true,
+            onChange: () => syncProfile()
+        },
+        showPanel: {
+            type: "switch",
+            title: "Show the song above your name",
+            description: "Only you see this.",
+            default: true,
+            onChange: () => drawPanel()
+        },
+        staleTimeout: {
+            type: "slider",
+            title: "Minutes before a stuck song is hidden",
+            description: "If Maple stops sending updates.",
+            min: 1,
+            max: 30,
+            step: 1,
+            default: 10,
+            onChange: () => refresh()
+        },
+        serverUrl: {
+            type: "text",
+            title: "Maple server",
+            description: "Only change this if you host Maple yourself.",
+            default: "https://api.maple.music",
+            onChange: () => connect()
+        }
+    });
+}
+
+const settings = defineSettings();
+
+function queueSettings(): void {
+    if (settingsQueued) return;
+    settingsQueued = true;
+    void Promise.resolve().then(() => {
+        settingsQueued = false;
+        if (!running) return;
+        defineSettings();
+        settings.showPanel = settings.showPanel;
+    });
+}
 
 function setStatus(value: string, toast = false): void {
     if (value !== status) phoenix.log.info(value);
     status = value;
+    queueSettings();
     if (toast) phoenix.ui.toast(`MapleRPC: ${value}`);
+}
+
+function clearNotice(): void {
+    dismissNotice?.();
+    dismissNotice = undefined;
+}
+
+function showNotice(title: string, body: string, onPress: () => void): void {
+    clearNotice();
+    dismissNotice = phoenix.ui.notify({ title, body, durationMs: 0, onPress });
 }
 
 function after(ms: number, run: () => void): void {
@@ -149,7 +201,7 @@ function clearPlayback(): void {
     currentPlayback = null;
     currentExpiry = 0;
     drawPanel();
-    queueActivitySync();
+    syncProfile();
 }
 
 function disconnect(): void {
@@ -157,29 +209,30 @@ function disconnect(): void {
     connection?.stop();
     connection = undefined;
     cover = undefined;
+    linkCode = undefined;
+    clearNotice();
     clearPlayback();
     setStatus("Disconnected.");
 }
 
-function connect(manual = false): void {
+function connect(): void {
     disconnect();
     if (!running) return;
     const attempt = generation;
     try {
         serverUrl = normalizeServerUrl(settings.serverUrl);
     } catch (error) {
-        setStatus(error instanceof Error ? error.message : "Invalid Maple API URL.", manual);
+        setStatus(error instanceof Error ? error.message : "Invalid Maple server.", true);
         return;
     }
-    const cookie = sessionCookieHeader(settings.sessionCookie);
-    if (!cookie) {
-        setStatus(settings.sessionCookie.trim()
-            ? "That doesn't look like a Maple session cookie. Paste the cookie's value again."
-            : "Paste your Maple session cookie in MapleRPC's settings.", manual);
+    linked = isLinked(serverUrl);
+    if (!linked) {
+        setStatus(notLinked);
         return;
     }
+    const server = serverUrl;
     const current = () => running && generation === attempt;
-    connection = new MapleConnection(serverUrl, cookie, {
+    connection = new MapleConnection(server, rejected => accessToken(server, rejected), {
         onUpdate(value) {
             if (!current()) return;
             const playback = parsePlayback(value);
@@ -198,15 +251,106 @@ function connect(manual = false): void {
         onStatus(value) {
             if (current()) setStatus(value);
         },
-        onRejected() {
-            if (current()) setStatus("Maple rejected the session cookie. Paste a fresh one in MapleRPC's settings.", true);
+        onLinkLost() {
+            if (!current()) return;
+            linked = false;
+            setStatus("Maple is no longer linked. Link your account again.");
+            showNotice("MapleRPC isn't linked to Maple anymore", "Link your account again to keep showing your music.", () => void link());
         }
-    }, settings.retryDelay * 1000);
+    });
     connection.start();
 }
 
+function openLink(service: "Maple" | "Discord", code: LinkCode): void {
+    const choice = service === "Maple" ? "Allow" : "Authorize";
+    showNotice(`Continue on ${service}'s page`, `Choose ${choice} if ${service} shows the code ${code.code}.`, () => openLink(service, code));
+    try {
+        if (!phoenix.ui.openUrl) throw new Error("Links can't be opened here.");
+        phoenix.ui.openUrl(code.url);
+    } catch {
+        phoenix.ui.copy(code.url);
+        phoenix.ui.toast("MapleRPC: The link is copied. Open it in your browser.");
+    }
+}
+
+async function link(): Promise<void> {
+    if (linkCode) {
+        openLink("Maple", linkCode);
+        return;
+    }
+    disconnect();
+    const attempt = generation;
+    const current = () => running && generation === attempt;
+    try {
+        const server = normalizeServerUrl(settings.serverUrl);
+        setStatus("Getting a link code from Maple…");
+        await linkAccount(server, () => !current(), code => {
+            linkCode = code;
+            setStatus(`Waiting for you to allow the code ${code.code} in Maple.`);
+            openLink("Maple", code);
+        });
+        if (!current()) return;
+        connect();
+        phoenix.ui.toast("MapleRPC: Your Maple account is linked.");
+        if (!profile.signedIn) showNotice("Show your song on your profile", "Sign in to Discord to finish setting up MapleRPC.", () => void signIn());
+    } catch (error) {
+        if (!current()) return;
+        linkCode = undefined;
+        clearNotice();
+        setStatus(error instanceof Error ? error.message : "Unable to link to Maple.", true);
+    }
+}
+
+async function unlink(): Promise<void> {
+    disconnect();
+    linked = false;
+    const attempt = generation;
+    let revoked = false;
+    try {
+        revoked = await unlinkAccount(normalizeServerUrl(settings.serverUrl));
+    } catch (error) {
+        phoenix.log.warn("Unlinking failed:", error instanceof Error ? error.message : String(error));
+    }
+    if (!running || generation !== attempt) return;
+    setStatus(revoked ? notLinked : "Maple couldn't be reached. Remove MapleRPC from your linked apps in Maple's settings too.", true);
+}
+
+async function signIn(): Promise<void> {
+    if (discordCode) {
+        openLink("Discord", discordCode);
+        return;
+    }
+    const attempt = ++signInAttempt;
+    const current = () => running && signInAttempt === attempt;
+    discordProblem = "Opening Discord…";
+    queueSettings();
+    try {
+        await profile.signIn(() => !current(), code => {
+            discordCode = code;
+            queueSettings();
+            openLink("Discord", code);
+        });
+        if (!current()) return;
+        discordProblem = undefined;
+        phoenix.ui.toast("MapleRPC: Your song now shows on your profile.");
+    } catch (error) {
+        if (!current()) return;
+        discordProblem = error instanceof Error ? error.message : "Unable to sign in to Discord.";
+        phoenix.ui.toast(`MapleRPC: ${discordProblem}`);
+    }
+    discordCode = undefined;
+    clearNotice();
+    queueSettings();
+}
+
+async function signOut(): Promise<void> {
+    await profile.signOut();
+    discordProblem = undefined;
+    queueSettings();
+}
+
 function staleMs(): number {
-    return Math.max(1, Math.min(30, settings.staleTimeout || 10)) * 60000;
+    return settings.staleTimeout * 60000;
 }
 
 function refresh(): void {
@@ -229,7 +373,7 @@ function refresh(): void {
     });
     trackArtwork(playback);
     drawPanel();
-    queueActivitySync();
+    syncProfile();
 }
 
 async function externalAsset(url: string): Promise<string | undefined> {
@@ -277,10 +421,8 @@ async function resolveCover(target: Cover): Promise<void> {
     target.pending = true;
     const asset = await externalAsset(target.url);
     target.pending = false;
-    if (asset) {
-        target.assetId = asset;
-        queueActivitySync();
-    } else target.failedAt = Date.now();
+    if (asset) target.assetId = asset;
+    else target.failedAt = Date.now();
 }
 
 async function resolveDefaultArtwork(): Promise<void> {
@@ -288,60 +430,7 @@ async function resolveDefaultArtwork(): Promise<void> {
     defaultArtworkPending = true;
     defaultArtwork = await applicationAsset("maple");
     defaultArtworkPending = false;
-    if (defaultArtwork) queueActivitySync();
-}
-
-function activityChanged(previous: Activity | undefined, next: Activity | undefined): boolean {
-    if (!previous || !next) return previous !== next;
-    const { timestamps: before, ...restBefore } = previous;
-    const { timestamps: later, ...restAfter } = next;
-    if (JSON.stringify(restBefore) !== JSON.stringify(restAfter)) return true;
-    if (!before || !later) return before !== later;
-    if (Math.abs(before.start - later.start) > timestampSlackMs) return true;
-    if (before.end === undefined || later.end === undefined) return before.end !== later.end;
-    return Math.abs(before.end - later.end) > timestampSlackMs;
-}
-
-function queueActivitySync(): void {
-    if (syncQueued || syncFailures >= 3 || typeof phoenix.discord?.command !== "function") return;
-    syncQueued = true;
-    void phoenix.sleep(500).then(syncActivity);
-}
-
-function activitySetter(): ((activity: Activity | null) => Promise<void>) | undefined {
-    const discord = phoenix.discord as Phoenix.Discord & { setActivity?(activity: Activity | null): Promise<void>; };
-    return typeof discord.setActivity === "function" ? activity => discord.setActivity!(activity) : undefined;
-}
-
-async function syncActivity(): Promise<void> {
-    syncQueued = false;
-    const activity = running ? presenceActivity() : undefined;
-    if (activitySynced && !activityChanged(syncedActivity, activity)) return;
-    try {
-        const setActivity = activitySetter();
-        if (setActivity) {
-            await setActivity(activity ?? null);
-        } else {
-            await phoenix.discord.command("set_activity", activity ? { source: activitySource, activity } : { source: activitySource });
-            await phoenix.discord.command("publish_presence", {});
-        }
-        syncedActivity = activity;
-        activitySynced = true;
-        syncFailures = 0;
-        if (activity && !activityFieldsLogged) {
-            activityFieldsLogged = true;
-            const local = await phoenix.discord.command<{ activities?: Record<string, unknown>[]; }>("get_local_presence", {});
-            const kept = local?.activities?.find(item => item.application_id === applicationId);
-            phoenix.log.info(kept
-                ? `Discord kept these activity fields: ${Object.keys(kept).sort().join(", ")}`
-                : "Discord's local presence doesn't list the Maple activity.");
-        }
-    } catch (error) {
-        activitySynced = false;
-        syncFailures++;
-        phoenix.log.warn(`Setting the Discord activity failed${syncFailures >= 3 ? "; falling back to presence updates Discord sends" : ""}:`,
-            error instanceof Error ? error.message : String(error));
-    }
+    if (defaultArtwork) syncProfile();
 }
 
 function buttonsFor(playback: Playback): { label: string; url: string; }[] {
@@ -372,6 +461,28 @@ function presenceActivity(): Activity | undefined {
     return activity;
 }
 
+function profileActivity(): ProfileActivity | undefined {
+    const playback = livePlayback();
+    if (!playback || !settings.showPresence) return;
+    const image = playback.largeImageKey === "maple" ? defaultArtwork : playback.largeImageKey;
+    return {
+        application_id: applicationId,
+        name: "Maple",
+        type: 2,
+        platform: "desktop",
+        status_display_type: 2,
+        details: playback.title,
+        state: playback.artist,
+        assets: image ? { large_image: image, large_text: playback.largeImageText || playback.title } : undefined,
+        timestamps: settings.enableTimestamps ? playbackTimestamps(playback) : undefined,
+        buttons: settings.enableButtons ? buttonsFor(playback) : []
+    };
+}
+
+function syncProfile(): void {
+    profile.show(profileActivity());
+}
+
 function formatTime(ms: number): string {
     const total = Math.max(0, Math.floor(ms / 1000));
     const hours = Math.floor(total / 3600);
@@ -387,6 +498,7 @@ function truncate(text: string, limit: number): string {
 
 function panelFor(playback: Playback): Phoenix.UserPanel {
     const value: Phoenix.UserPanel = {
+        image: playback.largeImageKey === "maple" ? undefined : playback.largeImageKey,
         title: truncate(playback.title, panelTitleLength),
         subtitle: playback.artist === undefined ? undefined : truncate(playback.artist, panelSubtitleLength)
     };
@@ -415,12 +527,7 @@ function drawPanel(): void {
     }
     const value = panelFor(playback);
     if (panel) panel.update(value);
-    else if (typeof phoenix.ui.addUserPanel === "function") panel = phoenix.ui.addUserPanel(value);
-    else {
-        if (!panelMissingLogged) phoenix.log.warn("This Sunbird version has no now playing panel; update Sunbird to show it.");
-        panelMissingLogged = true;
-        return;
-    }
+    else panel = phoenix.ui.addUserPanel(value);
     if (value.progress) void tickPanel();
 }
 
@@ -439,53 +546,27 @@ async function tickPanel(): Promise<void> {
     }
 }
 
-if (typeof phoenix.gateway?.onSend === "function") {
-    phoenix.gateway.onSend(3, payload => {
-        if (syncFailures < 3 && typeof phoenix.discord?.command === "function") return;
-        const activities = Array.isArray(payload.activities)
-            ? payload.activities.filter(item => !(item && typeof item === "object" && (item as { application_id?: unknown; }).application_id === applicationId))
-            : [];
-        const activity = presenceActivity();
-        payload.activities = activity ? [...activities, activity] : activities;
-        phoenix.log.info(activity
-            ? `Presence update sent with Maple: ${activity.details}${activity.assets ? "" : " (no artwork yet)"}`
-            : `Presence update sent without Maple: ${livePlayback() ? "activity turned off in settings" : "nothing playing"}`);
+phoenix.gateway.onSend(3, payload => {
+    const activities = Array.isArray(payload.activities)
+        ? payload.activities.filter(item => !(item && typeof item === "object" && (item as { application_id?: unknown; }).application_id === applicationId))
+        : [];
+    if (profile.signedIn) {
+        payload.activities = activities;
         return payload;
-    });
-    phoenix.log.info("Watching outgoing presence updates.");
-} else {
-    phoenix.log.warn("This client can't rewrite presence updates; only the now playing panel is available.");
-}
-
-async function watchAccount(): Promise<void> {
-    let accountId: string | undefined;
-    while (running) {
-        await phoenix.sleep(5000);
-        if (!running || !syncedActivity || typeof phoenix.discord?.me !== "function") continue;
-        try {
-            const id = (await phoenix.discord.me())?.id;
-            if (id && accountId && id !== accountId) {
-                activitySynced = false;
-                queueActivitySync();
-            }
-            if (id) accountId = id;
-        } catch {
-            continue;
-        }
     }
-}
-
-void watchAccount();
+    const activity = presenceActivity();
+    payload.activities = activity ? [...activities, activity] : activities;
+    phoenix.log.info(activity
+        ? `Presence update sent with Maple: ${activity.details}${activity.assets ? "" : " (no artwork yet)"}`
+        : `Presence update sent without Maple: ${livePlayback() ? "activity turned off in settings" : "nothing playing"}`);
+    return payload;
+});
 
 phoenix.onUnload(() => {
     running = false;
     panel = undefined;
     disconnect();
-    if (activitySynced && syncedActivity && !activitySetter() &&typeof phoenix.discord?.command === "function") {
-        void phoenix.discord.command("set_activity", { source: activitySource })
-            .then(() => phoenix.discord.command("publish_presence", {}))
-            .catch(() => undefined);
-    }
+    profile.stop();
 });
 
 connect();

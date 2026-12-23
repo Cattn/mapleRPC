@@ -5,6 +5,8 @@ const banner = [
     `// @description ${manifest.description}`,
     `// @version ${manifest.version}`,
     `// @author ${manifest.author}`,
+    `// @platform ${manifest.platform}`,
+    `// @min-sunbird ${manifest.minSunbird}`,
     `// @permissions ${manifest.permissions.join(" ")}`
 ].join("\n");
 
