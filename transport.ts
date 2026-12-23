@@ -25,7 +25,7 @@ export class MapleRequestError extends Error {
 function errorCode(body: string): string | undefined {
     try {
         const data: unknown = JSON.parse(body);
-        if (data && typeof data === "object" && "code" in data && typeof data.code === "string" && /^[A-Z_]{1,64}$/.test(data.code)) return data.code;
+        if (data && typeof data === "object" && "error" in data && typeof data.error === "string" && /^[a-z_]{1,64}$/.test(data.error)) return data.error;
     } catch { return; }
 }
 
@@ -38,7 +38,7 @@ export async function request(url: string, init: RequestInit, signal: AbortSigna
     try {
         const response = await fetch(url, {
             ...init,
-            credentials: "include",
+            credentials: "omit",
             redirect: "error",
             cache: "no-store",
             signal: controller.signal
@@ -72,7 +72,7 @@ export async function request(url: string, init: RequestInit, signal: AbortSigna
     }
 }
 
-function delay(ms: number, signal: AbortSignal): Promise<void> {
+export function delay(ms: number, signal: AbortSignal): Promise<void> {
     return new Promise(resolve => {
         const finish = () => {
             clearTimeout(timer);
@@ -85,18 +85,22 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
     });
 }
 
-class AuthenticationError extends Error { }
+export class LinkRequiredError extends Error { }
+
+class TokenRejectedError extends Error { }
 
 interface Callbacks {
     onUpdate(data: unknown): void;
     onDisconnect(): void;
     onStatus(status: string): void;
+    onLinkLost(): void;
 }
 
 export class MapleConnection {
     private controller = new AbortController();
+    private rejectedToken: string | undefined;
 
-    constructor(private serverUrl: string, private callbacks: Callbacks, private retryMs = 5000) {
+    constructor(private serverUrl: string, private getToken: (rejected?: string) => Promise<string>, private callbacks: Callbacks, private retryMs = 5000) {
         this.serverUrl = normalizeServerUrl(serverUrl);
         this.retryMs = Math.max(1000, Math.min(30000, retryMs || 5000));
     }
@@ -118,9 +122,10 @@ export class MapleConnection {
                 await this.session(() => { failures = 0; });
             } catch (error) {
                 if (signal.aborted) return;
+                if (error instanceof TokenRejectedError) continue;
                 this.callbacks.onDisconnect();
-                if (error instanceof AuthenticationError) {
-                    this.callbacks.onStatus("Maple session expired or rejected. Sign in below.");
+                if (error instanceof LinkRequiredError) {
+                    this.callbacks.onLinkLost();
                     return;
                 }
                 this.callbacks.onStatus("Maple connection lost. Retrying…");
@@ -131,6 +136,8 @@ export class MapleConnection {
 
     private async session(onConnect: () => void): Promise<void> {
         const { signal } = this.controller;
+        const token = await this.getToken(this.rejectedToken);
+        if (signal.aborted) return;
         const endpoint = new URL(`${this.serverUrl}/socket.io/`);
         endpoint.searchParams.set("EIO", "4");
         endpoint.searchParams.set("transport", "polling");
@@ -138,7 +145,7 @@ export class MapleConnection {
             endpoint.searchParams.set("t", crypto.randomUUID());
             return endpoint.href;
         };
-        const opening = await request(pollUrl(), {}, signal);
+        const opening = await request(pollUrl(), { headers: { Authorization: `Bearer ${token}` } }, signal);
         if (signal.aborted) return;
         if (!opening.startsWith("0")) throw new Error("Invalid Engine.IO handshake.");
         const handshake = JSON.parse(opening.slice(1));
@@ -175,13 +182,17 @@ export class MapleConnection {
                 } else if (packet === "1" || packet === "41") {
                     throw new Error("Maple closed the connection.");
                 } else if (packet.startsWith("44")) {
-                    // Do not log server error payloads or retry invalid cookies forever.
-                    throw new AuthenticationError();
+                    // Do not log server error payloads or retry invalid tokens forever.
+                    if (!packet.includes("Invalid session")) throw new Error("Maple refused the connection.");
+                    if (this.rejectedToken !== undefined && this.rejectedToken !== token) throw new LinkRequiredError();
+                    this.rejectedToken = token;
+                    throw new TokenRejectedError();
                 } else if (packet.startsWith("40")) {
                     if (connected) throw new Error("Duplicate Socket.IO connection.");
                     const namespace = JSON.parse(packet.slice(2));
                     if (typeof namespace?.sid !== "string") throw new Error("Invalid Socket.IO connection.");
                     connected = true;
+                    this.rejectedToken = undefined;
                     onConnect();
                     this.callbacks.onStatus("Connected. Waiting for Maple playback…");
                 } else if (packet.startsWith("42")) {

@@ -28,11 +28,11 @@ Restart Discord after building, then:
 
 1. Open your mod's plugin settings and enable **MapleRPC**.
 2. Open MapleRPC's settings. The default API server is `https://api.maple.music`. If you use a custom server, save its URL and restart Discord before connecting.
-3. Enter your Maple username and password, then select **Sign in**.
-4. If Discord asks for permission to connect to the API, allow it, restart Discord, and sign in again.
+3. Select **Link Maple account**. Maple opens in your browser: check that it shows the same code as Discord, then choose **Allow**.
+4. If Discord asks for permission to connect to the API, allow it, restart Discord, and link again.
 5. Enable Discord integration in Maple and start playing a song.
 
-MapleRPC uses your mod's existing dependencies. All three source files—`index.tsx`, `playback.ts`, and `transport.ts`—must be present in the plugin directory.
+MapleRPC uses your mod's existing dependencies. All four source files—`index.tsx`, `link.ts`, `playback.ts`, and `transport.ts`—must be present in the plugin directory.
 
 ## Updating
 
@@ -43,13 +43,15 @@ git -C src/userplugins/mapleRPC pull
 pnpm build
 ```
 
-Restart Discord to load the updated plugin. If you installed by copying files, replace all three source files. When upgrading from a version that included `native.ts`, remove that file too.
+Restart Discord to load the updated plugin. If you installed by copying files, replace all four source files. When upgrading from a version that included `native.ts`, remove that file too.
+
+Versions that signed in with a username and password need to be linked once after updating.
 
 ## Settings
 
 - **Maple API server URL:** The HTTPS API address. Defaults to `https://api.maple.music`. Changing it requires a restart. Use an API URL without embedded credentials, query parameters, or a fragment.
-- **Session:** Sign in with your Maple account, reconnect using its existing session cookie, or disconnect and clear the activity. The connection status appears here.
-- **Reuse your Maple session on startup:** Enabled by default. Automatically connects using an existing Maple session cookie.
+- **Link:** Link or unlink your Maple account, reconnect, or disconnect and clear the activity. The connection status appears here.
+- **Connect to Maple on startup:** Enabled by default. Connects automatically once your account is linked.
 - **Initial connection retry delay:** Defaults to 5 seconds. Failed connections retry with increasing delays, up to 30 seconds. This controls reconnection timing; it is separate from playback updates.
 - **Clear playback after this many minutes without a Maple playback update:** Defaults to 10 minutes. Prevents an old song from remaining visible indefinitely. Older Maple servers may only send updates when tracks change.
 - **Show timestamps:** Enabled by default. Displays progress when Maple supplies a playback position.
@@ -87,18 +89,23 @@ If Maple does not report a playback position, MapleRPC leaves out timestamps. Wh
 
 Connection loss, disconnecting, and disabling the plugin clear the activity. Pending artwork lookups are invalidated when playback is cleared or superseded, so they cannot restore an obsolete song.
 
-## Sign-in and privacy
+## Linking and privacy
 
-Your password is used for the sign-in request and is not saved in plugin settings. Maple's session cookie authenticates later requests and startup reconnections. Disconnecting stops MapleRPC's connection; it does not sign you out of Maple.
+MapleRPC never sees your Maple password. Linking gives it one permission, seeing what you're listening to, and you can remove it at any time with **Unlink** or under **Linked apps** in Maple's settings. Disconnecting only stops the connection; your account stays linked.
+
+You can link as many Discord installs as you like. Each has its own link, so unlinking one leaves the others alone.
+
+The link is stored on this device, outside your mod's settings, so it isn't part of settings exports or cloud sync. Each device needs to be linked separately.
 
 When upgrading from an older version that saved a plaintext password, starting this version removes that setting from active plugin settings. Previously saved backups may still contain it.
 
 ## Troubleshooting
 
 - **No activity appears:** Enable both MapleRPC and Maple's Discord integration, start playback, and check the connection status in the plugin settings. With pending artwork, the activity may take up to 30 seconds to appear. Also check Discord's activity privacy settings.
-- **A restart is requested:** Restart Discord after granting the API connection permission, then sign in again.
-- **The session expired or was rejected:** Sign in again to obtain a fresh Maple session cookie.
-- **The connection keeps retrying:** Check the configured API URL and server availability. Custom servers must allow credentialed requests from your Discord client through their CORS configuration.
+- **A restart is requested:** Restart Discord after granting the API connection permission, then link your account.
+- **MapleRPC is no longer linked:** It was removed in Maple's settings, or wasn't used for a year. Link your account again.
+- **The Maple server doesn't support linking MapleRPC:** A custom server needs a Maple API version that includes the MapleRPC app.
+- **The connection keeps retrying:** Check the configured API URL and server availability. Custom servers must allow your Discord client's origin in their CORS configuration.
 - **The default cover appears:** The upload or Discord image lookup has not succeeded. Check the Maple API/client versions and that the artwork URL returns an image. A successful cover lookup can still replace the fallback later.
 - **The previous song's cover appears:** Make sure the Maple API and client both support upload readiness and upload notifications. Older reports use the account's current image and cannot always distinguish an upload in progress.
 - **Progress is missing:** The server may not provide a playback position, or timestamps may be disabled in MapleRPC settings.
@@ -106,7 +113,7 @@ When upgrading from an older version that saved a plaintext password, starting t
 
 ## Development
 
-The plugin runs in Discord's renderer. `transport.ts` implements the Engine.IO v4 HTTP polling and Socket.IO JSON events used by Maple's default namespace. `playback.ts` parses playback reports and calculates timestamps and expiry. `index.tsx` handles settings, connection state, artwork, and activity updates.
+The plugin runs in Discord's renderer. `transport.ts` implements the Engine.IO v4 HTTP polling and Socket.IO JSON events used by Maple's default namespace. `link.ts` links the account with Maple's device flow, and stores and renews its tokens. `playback.ts` parses playback reports and calculates timestamps and expiry. `index.tsx` handles settings, connection state, artwork, and activity updates.
 
 Build through the parent Vencord or Equicord checkout. For a manual smoke test:
 
