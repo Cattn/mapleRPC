@@ -1,116 +1,116 @@
 # MapleRPC
 
-MapleRPC shows what you are listening to in [Maple](https://play.maple.music/) as a Discord listening activity. It is a user plugin for Vencord and Equicord.
+MapleRPC shows what you are listening to in [Maple](https://play.maple.music/) on Discord. It is a plugin for [Sunbird](https://github.com/sunbird-tools/sunbird), the client mod for Discord Phoenix.
 
-Your Discord profile displays the song title, artist, album artwork, and playback progress when Maple provides it. The member list shows the current song title, while the expanded activity uses **Maple** as the app name.
+It does two things:
 
-## Features
+- **Discord activity:** sets a Maple listening activity with the song title, artist, album artwork, timestamps, and a **Listen on Maple** button.
+- **Now playing panel:** shows the song, artist, cover, and a live progress bar above your account row at the bottom of the channel list. Long titles and artists are shortened with "...".
 
-- Song and artist information from your Maple session.
-- Album artwork that updates when a cover finishes uploading.
-- A default Maple cover if artwork is unavailable after 30 seconds.
-- Playback timestamps based on Maple's reported position, duration, and playback rate.
-- A **Listen on Maple** button and up to one additional HTTPS link supplied by Maple.
-- Automatic reconnection and cleanup when playback stops or the connection is lost.
+## Limitations
+
+- **Your profile needs a Discord sign-in.** Sunbird has no way for a plugin to publish an activity right away, so MapleRPC sends it to Discord itself, with an account you sign in to once. Without that, MapleRPC adds the song to the presence updates Phoenix happens to send, so others see it late.
+- **Closing Discord.** If Discord closes while a song plays, it can stay on your profile for up to 20 minutes.
+- **Desktop only.** MapleRPC needs Sunbird 0.8.7 or later on Desktop Phoenix.
 
 ## Installation
 
-You need a Vencord or Equicord source checkout with its normal build dependencies installed, a Maple account, and access to the Maple API.
+You need a Discord client with Sunbird installed (see [sunbird.tools](https://sunbird.tools/)).
 
-From your Vencord or Equicord repository directory:
+In Discord, open **Settings → Sunbird**, install a plugin from a link, and enter:
+
+```text
+https://raw.githubusercontent.com/Cattn/mapleRPC/refs/heads/sunbird-build/maple-rpc.js
+```
+
+The `sunbird-build` branch holds the built plugin. To build it yourself instead, you need Node.js 23.6 or later and pnpm:
 
 ```sh
-git clone https://github.com/Cattn/mapleRPC.git src/userplugins/mapleRPC
+git clone -b sunbird https://github.com/Cattn/mapleRPC.git
+cd mapleRPC
+pnpm install
 pnpm build
 ```
 
-Restart Discord after building, then:
+This writes `dist/maple-rpc.js`, which you install from a file in **Settings → Sunbird**. Either way, Sunbird asks to grant its permissions:
 
-1. Open your mod's plugin settings and enable **MapleRPC**.
-2. Open MapleRPC's settings. The default API server is `https://api.maple.music`. If you use a custom server, save its URL and restart Discord before connecting.
-3. Enter your Maple username and password, then select **Sign in**.
-4. If Discord asks for permission to connect to the API, allow it, restart Discord, and sign in again.
-5. Enable Discord integration in Maple and start playing a song.
+- `discord`: resolves album artwork and Maple's default cover through Discord's asset API.
+- `http`: connects to the Maple API, shows covers in the panel, and opens links.
+- `gateway-send`: adds the Maple activity to outgoing presence updates while you aren't signed in to Discord.
 
-MapleRPC uses your mod's existing dependencies. All three source files—`index.tsx`, `playback.ts`, and `transport.ts`—must be present in the plugin directory.
+Then link your Maple account:
+
+1. In Discord, open MapleRPC's page in Sunbird settings and choose **Link**. Maple opens in your browser.
+2. Check that Maple shows the same code as the banner in Discord, then choose **Allow**.
+3. Back in MapleRPC's settings, choose **Sign in** next to **Discord profile**, and authorize Maple on Discord's page.
+4. Enable Discord integration in Maple and start playing a song.
+
+The **Connection** row in MapleRPC's settings shows whether it connected.
 
 ## Updating
 
-From your mod's repository directory:
+Sunbird's own updates cover only its catalog plugins, so install MapleRPC from the same link again to update it. If you built it yourself, pull and build again, then install `dist/maple-rpc.js` again:
 
 ```sh
-git -C src/userplugins/mapleRPC pull
+git pull
 pnpm build
 ```
 
-Restart Discord to load the updated plugin. If you installed by copying files, replace all three source files. When upgrading from a version that included `native.ts`, remove that file too.
+If an update needs more permissions than your installed copy, Sunbird asks you to remove the plugin and install it again.
+
+Versions before 3.0.0 used a session cookie you pasted. Clear that setting before updating, then link your account.
 
 ## Settings
 
-- **Maple API server URL:** The HTTPS API address. Defaults to `https://api.maple.music`. Changing it requires a restart. Use an API URL without embedded credentials, query parameters, or a fragment.
-- **Session:** Sign in with your Maple account, reconnect using its existing session cookie, or disconnect and clear the activity. The connection status appears here.
-- **Reuse your Maple session on startup:** Enabled by default. Automatically connects using an existing Maple session cookie.
-- **Initial connection retry delay:** Defaults to 5 seconds. Failed connections retry with increasing delays, up to 30 seconds. This controls reconnection timing; it is separate from playback updates.
-- **Clear playback after this many minutes without a Maple playback update:** Defaults to 10 minutes. Prevents an old song from remaining visible indefinitely. Older Maple servers may only send updates when tracks change.
-- **Show timestamps:** Enabled by default. Displays progress when Maple supplies a playback position.
-- **Show buttons:** Enabled by default. Adds the Maple listening link and a valid additional link when available.
+- **Maple account:** links or unlinks your account.
+- **Connection:** shows the connection status, with a button to reconnect.
+- **Discord profile:** signs in to or out of Discord, so your song shows on your profile right away.
+- **Show on your profile:** adds the song to your Discord activity.
+- **Show song progress on your profile:** adds timestamps when Maple supplies a playback position.
+- **Show a Listen on Maple button on your profile:** also adds one valid extra link.
+- **Show the song above your name:** the now playing panel, which only you see.
+- **Minutes before a stuck song is hidden:** defaults to 10. Clears the song if Maple stops sending updates.
+- **Maple server:** defaults to `https://api.maple.music`. Use an HTTPS URL without credentials, a query, or a fragment.
+
+## Linking and privacy
+
+MapleRPC never sees your Maple password. Linking gives it one permission, seeing what you're listening to, and you can remove it at any time with **Unlink** or under **Linked apps** in Maple's settings.
+
+You can link as many Discord installs as you like. Each has its own link, so unlinking one leaves the others alone. The link is kept in the plugin's storage on this device and is only sent to your Maple API server.
+
+### Discord sign-in
+
+Discord's page says Maple can also see and change your friends list. That comes with the only permission Discord offers for updating a profile this way, and MapleRPC never uses it: it only reads your username, and sets or clears the song. The sign-in is kept in the plugin's storage on this device and is only sent to Discord. **Sign out** forgets it here. To remove Maple's access everywhere, use **Authorized Apps** in Discord's settings.
 
 ## How artwork works
 
-With the updated Maple API and web client, playback reports indicate whether the current track's cover has finished uploading. After the API saves the image, it emits an `albumArtUploaded` socket event. MapleRPC receives that notification, asks Discord to resolve the image, and updates the listening activity.
+Maple sends a signed artwork URL when the current track has a cover, and `maple` when it doesn't. While you're signed in to Discord, MapleRPC sends that URL and Discord loads it. Otherwise MapleRPC asks Discord to resolve the artwork URL into an image asset. Until that succeeds, or when there is no cover, the activity uses the `maple` asset from the Maple Discord application. If neither resolves, the song still appears without an image.
 
-Artwork is fetched using the existing endpoint:
+A resolved cover stays cached for that track, including when Maple rotates the signed URL. Failed lookups are retried on the next playback update, at most every five seconds.
 
-```text
-https://api.maple.music/public/get/albumArt/{userId}/{random}
-```
+## Connection behavior
 
-`userId` is the Maple account ID from the playback report. `random` is a new UUID used to avoid reusing a cached image lookup. A custom API server replaces the base URL. No SHA hash is required.
+MapleRPC talks to Maple's Socket.IO server over Engine.IO v4 HTTP long-polling, since Sunbird plugins have no WebSockets. Sunbird ends any HTTP request that waits 15 seconds without data, which is shorter than Maple's 25-second heartbeat. When an idle poll ends that way, MapleRPC reconnects immediately without clearing playback, and Maple sends the current playback again on connect.
 
-An optional `artworkRequestId` identifies an upload for a particular track. MapleRPC matches it against upload notifications so a late notification from an earlier track does not confirm the current track's artwork. This token is separate from the artwork URL.
-
-The plugin waits up to **30 seconds total** for upload completion and Discord image resolution. Playback updates do not restart that deadline. If the cover is still unavailable, the activity appears with Maple's default cover when that asset resolves. If the default asset also fails, the song information can still appear without an image.
-
-Once album artwork resolves, it stays cached for that track and remains visible after the deadline. Failed image lookups retry every five seconds, and a later successful lookup or upload notification can replace the fallback cover.
-
-Playback reports include artwork readiness so a reconnect can recover even if the original upload event was missed. To use this flow, deploy the matching Maple API and web client changes, reload Maple tabs, and rebuild your mod.
-
-### Older Maple clients and servers
-
-If a playback report omits artwork readiness, MapleRPC attempts to load the account's current cover through the same random URL endpoint. This preserves compatibility with older systems, but that image may still be the previous track's cover until a new upload completes. Without an upload notification, the plugin cannot reliably identify that transition.
-
-## Playback and connection behavior
-
-Pause, stop, and ended reports clear the activity. The activity also expires at the reported track end or after the configured timeout without a fresh playback update, whichever comes first.
-
-If Maple does not report a playback position, MapleRPC leaves out timestamps. When it does, progress is calculated from the reported position, duration, and playback rate.
-
-Connection loss, disconnecting, and disabling the plugin clear the activity. Pending artwork lookups are invalidated when playback is cleared or superseded, so they cannot restore an obsolete song.
-
-## Sign-in and privacy
-
-Your password is used for the sign-in request and is not saved in plugin settings. Maple's session cookie authenticates later requests and startup reconnections. Disconnecting stops MapleRPC's connection; it does not sign you out of Maple.
-
-When upgrading from an older version that saved a plaintext password, starting this version removes that setting from active plugin settings. Previously saved backups may still contain it.
+Pause, stop, and ended reports clear playback. Playback also expires at the reported track end or after the configured timeout without an update, whichever comes first. Losing the connection, unlinking, or turning the plugin off clears it as well.
 
 ## Troubleshooting
 
-- **No activity appears:** Enable both MapleRPC and Maple's Discord integration, start playback, and check the connection status in the plugin settings. With pending artwork, the activity may take up to 30 seconds to appear. Also check Discord's activity privacy settings.
-- **A restart is requested:** Restart Discord after granting the API connection permission, then sign in again.
-- **The session expired or was rejected:** Sign in again to obtain a fresh Maple session cookie.
-- **The connection keeps retrying:** Check the configured API URL and server availability. Custom servers must allow credentialed requests from your Discord client through their CORS configuration.
-- **The default cover appears:** The upload or Discord image lookup has not succeeded. Check the Maple API/client versions and that the artwork URL returns an image. A successful cover lookup can still replace the fallback later.
-- **The previous song's cover appears:** Make sure the Maple API and client both support upload readiness and upload notifications. Older reports use the account's current image and cannot always distinguish an upload in progress.
-- **Progress is missing:** The server may not provide a playback position, or timestamps may be disabled in MapleRPC settings.
-- **A long track disappears:** Check the stale playback timeout. A legacy server that only reports track changes may need a longer timeout.
+- **Nothing appears for other people:** check the **Connection** row and make sure Maple's Discord integration is on. Sign in under **Discord profile**, and check that row for errors. Also check Discord's activity privacy settings.
+- **"Maple is no longer linked":** it was removed in Maple's settings, or wasn't used for a year. Link your account again.
+- **"This Maple server doesn't support linking MapleRPC yet":** a custom server needs a Maple API version that includes the MapleRPC app.
+- **"Maple's Discord app doesn't allow signing in yet":** the Discord application needs the Social SDK and **Public Client** turned on in Discord's developer portal.
+- **The connection keeps retrying:** check the Maple server setting and that the server is reachable.
+- **The default cover appears:** Discord couldn't resolve the cover yet. It is retried on the next playback update.
+- **The panel doesn't appear:** it only shows while something is playing.
 
 ## Development
 
-The plugin runs in Discord's renderer. `transport.ts` implements the Engine.IO v4 HTTP polling and Socket.IO JSON events used by Maple's default namespace. `playback.ts` parses playback reports and calculates timestamps and expiry. `index.tsx` handles settings, connection state, artwork, and activity updates.
+The sources live in `src/`. `transport.ts` implements the Engine.IO v4 polling and Socket.IO events Maple uses, through `phoenix.fetch`. `oauth.ts` signs in with the OAuth device flow, and stores and renews tokens. `link.ts` uses it for Maple. `profile.ts` uses it for Discord, and publishes the activity through Discord's headless sessions. `playback.ts` parses playback reports and calculates timestamps and expiry. `index.ts` handles settings, connection state, artwork, the presence rewrite, and the panel. `manifest.ts` holds the plugin's description, version, author, requirements, and permissions, which `build.ts` writes as the `// @` header lines of the bundle.
 
-Build through the parent Vencord or Equicord checkout. For a manual smoke test:
+Plugins run in QuickJS, not a browser, so the code avoids `setTimeout`, `URL`, `AbortController`, and other web globals.
 
-1. Play a track with artwork and confirm its cover stays visible past 30 seconds and through progress updates.
-2. Play a track without artwork and confirm the fallback appears after the deadline.
-3. Complete a delayed artwork upload and confirm it replaces the fallback.
-4. Switch tracks, pause, and disconnect while an image lookup is pending; confirm an old activity does not reappear.
+- `pnpm build` bundles `dist/maple-rpc.js` with esbuild. To publish a build, commit it as `maple-rpc.js` on the `sunbird-build` branch.
+- `pnpm typecheck` downloads Sunbird's [`phoenix.d.ts`](https://github.com/sunbird-tools/sunbird/blob/main/crates/runtime/phoenix.d.ts) into `types/` and type-checks the plugin.
+
+For a manual check, play a track and confirm the panel shows its progress. Confirm another account sees the song and its cover on your profile. Change tracks, pause, and unlink, and confirm both follow within a few seconds.

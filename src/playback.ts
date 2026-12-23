@@ -1,9 +1,3 @@
-/*
- * Vencord, a Discord client mod
- * Copyright (c) 2026 Vendicated and contributors
- * SPDX-License-Identifier: GPL-3.0-or-later
- */
-
 export const MAPLE_URL = "https://play.maple.music/";
 
 export interface Playback {
@@ -20,6 +14,17 @@ export interface Playback {
     buttons: { label: string; url: string; }[];
 }
 
+const HTTPS_URL = /^https:\/\/([A-Za-z0-9.-]+(?::\d{1,5})?)([/?#][^\s]*)?$/i;
+
+export function httpsUrl(value: unknown): { href: string; host: string; rest: string; } | undefined {
+    if (typeof value !== "string" || value.length > 2048) return;
+    const match = HTTPS_URL.exec(value);
+    if (!match) return;
+    const host = match[1].toLowerCase();
+    const rest = match[2] === undefined || !match[2].startsWith("/") ? `/${match[2] ?? ""}` : match[2];
+    return { href: `https://${host}${rest}`, host: host.replace(/:443$/, ""), rest };
+}
+
 function text(value: unknown, limit = 128): string | undefined {
     if (typeof value !== "string") return;
     return value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, limit) || undefined;
@@ -31,22 +36,14 @@ function seconds(value: unknown): number | undefined {
 
 function artworkKey(value: unknown): string | undefined {
     if (value === "maple") return value;
-    if (typeof value !== "string" || value.length > 2048) return;
-    try {
-        const url = new URL(value);
-        if (url.protocol === "https:" && !url.username && !url.password) return url.href;
-    } catch { return; }
+    return httpsUrl(value)?.href;
 }
 
 export function safeButtonUrl(value: unknown): string | undefined {
-    if (typeof value !== "string" || value.length > 2048) return;
-    try {
-        const url = new URL(value);
-        if (url.protocol !== "https:" || url.username || url.password) return;
-        // Upgrade Maple's legacy profile links to its official web app.
-        if (["maple.kolf.pro", "maple.music"].includes(url.hostname)) return new URL(url.pathname + url.search + url.hash, MAPLE_URL).href;
-        return url.href;
-    } catch { return; }
+    const url = httpsUrl(value);
+    if (!url) return;
+    if (["maple.kolf.pro", "maple.music"].includes(url.host)) return MAPLE_URL + url.rest.slice(1);
+    return url.href;
 }
 
 export function parsePlayback(value: unknown, now = Date.now()): Playback | null {
@@ -96,7 +93,6 @@ export function playbackExpiry(playback: Playback, staleMs: number): number {
 }
 
 export function playbackTimestamps(playback: Playback): { start: number; end?: number; } | undefined {
-    // Legacy Maple doesn't send a playback position. Receipt time is not song start time.
     if (playback.position === undefined) return;
     const start = playback.receivedAt - playback.position / playback.playbackRate * 1000;
     return {
